@@ -1,0 +1,11 @@
+node_modules/
+dist/
+*.log
+.DS_Store
+# Eigene Backups niemals ins Repo
+*backup*.json
+*.csv
+e2e-shots/
+
+# Prototyp enthält den echten Kader – NIE ins Repo
+reference/

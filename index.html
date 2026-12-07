@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Primadonna</title>
+<meta name="description" content="Strichliste für die Mannschaftskasse – per Sprache.">
+<meta name="theme-color" content="#1c1c1c">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icons/icon-192.png">
+</head>
+<body>
+
+<div class="banner" id="updBanner" hidden>
+  <span>Neue Version verfügbar.</span>
+  <button class="btn pri" id="updBtn">Neue Version – neu laden</button>
+</div>
+
+<header class="top">
+  <div class="row1">
+    <div style="flex:1"><span class="kick cond">Wanderers Germering · Strichliste</span><h1>Primadonna</h1></div>
+    <div class="sum"><b id="sumEur">0,00 €</b><span id="sumStr">0 Striche</span></div>
+  </div>
+  <div class="row2">
+    <div class="tabs" role="tablist">
+      <button role="tab" data-v="list" aria-selected="true">Liste</button>
+      <button role="tab" data-v="log" aria-selected="false">Verlauf</button>
+      <button role="tab" data-v="roster" aria-selected="false">Kader</button>
+    </div>
+    <select id="month" aria-label="Monat"></select>
+  </div>
+</header>
+
+<main>
+  <div class="banner inline" id="bkBanner" hidden>
+    <span>Monatswechsel: <b>Backup machen</b> und in Google Drive sichern.</span>
+    <button class="btn pri" id="bkBannerBtn">Backup machen</button>
+  </div>
+  <p class="warn" id="saveErr" hidden></p>
+
+  <section id="v-list">
+    <div class="sheet" id="list"></div>
+    <div class="exp">
+      <button class="btn pri share-only" id="csvShare">CSV teilen</button>
+      <button class="btn" id="csvDl">CSV herunterladen</button>
+      <button class="btn share-only" id="bkShare">Backup teilen</button>
+      <button class="btn" id="bkDl">Backup herunterladen</button>
+    </div>
+    <p class="hint">„Teilen“ öffnet das Android-Menü – dort „Drive“ wählen, um direkt in Google Drive zu speichern.</p>
+  </section>
+
+  <section id="v-log" hidden>
+    <div class="sheet" id="log"></div>
+  </section>
+
+  <section id="v-roster" hidden>
+    <div class="sheet" id="roster"></div>
+    <p class="hint">Mehrere Spitznamen und Aussprachen mit Komma trennen, z. B. „Luki, Lux“. Wenn du nach einer Rückfrage einen Spieler antippst, merkt sich die App das gehörte Wort automatisch.</p>
+
+    <h2 class="cond sec">Einstellungen</h2>
+    <div class="sheet set"><label for="price">Preis pro Strich (€)</label><input id="price" inputmode="decimal"></div>
+
+    <h2 class="cond sec">Daten</h2>
+    <div class="sheet set col">
+      <div class="exp">
+        <button class="btn pri" id="impBtn">Backup importieren</button>
+        <button class="btn share-only" id="bkShare2">Backup teilen</button>
+        <button class="btn" id="bkDl2">Backup herunterladen</button>
+      </div>
+      <input type="file" id="impFile" accept=".json,application/json" hidden>
+      <div id="impPreview"></div>
+      <p class="hint" id="persist">Speicherschutz wird geprüft …</p>
+      <p class="hint" id="lastBk"></p>
+      <p class="hint" id="ver"></p>
+    </div>
+  </section>
+</main>
+
+<div class="dock">
+  <div class="dock-in">
+    <div class="card" id="card" aria-live="polite"></div>
+    <form class="bar" id="form">
+      <input id="txt" placeholder="…oder tippen: zwei Striche für Max" autocomplete="off" aria-label="Befehl" enterkeyhint="send">
+      <button type="button" class="mic" id="mic" aria-label="Sprechen" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+      </button>
+    </form>
+  </div>
+</div>
+
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>
