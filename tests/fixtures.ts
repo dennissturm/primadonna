@@ -25,7 +25,7 @@ const ROSTER: [number | null, string, string[]?][] = [
 ];
 
 export const roster = (): Player[] =>
-  ROSTER.map(([nr, name, aliases], i) => ({ id: 'p' + i, nr, name, aliases: aliases ? [...aliases] : [] }));
+  ROSTER.map(([nr, name, aliases], i) => ({ id: 'p' + i, nr, name, aliases: aliases ? [...aliases] : [], heardAs: [] }));
 
 export const byName = (ps: Player[], name: string) => {
   const p = ps.find((x) => x.name === name);

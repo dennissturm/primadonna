@@ -20,9 +20,9 @@ function lev(a: string, b: string): number {
 
 const sim = (a: string, b: string) => 1 - lev(a, b) / Math.max(a.length, b.length);
 
-/** Full name, aliases and every word of them (longer than one letter), normalised. */
+/** Full name, aliases, learned spellings and every word of them (longer than one letter), normalised. */
 function keys(p: Player): string[] {
-  const k = [p.name, ...p.aliases].map(norm);
+  const k = [p.name, ...p.aliases, ...(p.heardAs ?? [])].map(norm);
   const out = new Set(k);
   k.forEach((x) => x.split(' ').forEach((t) => t.length > 1 && out.add(t)));
   return [...out];
@@ -83,6 +83,8 @@ export interface Plan {
   done: Player[];
   /** Questions to ask, in order. `null` = no name at all ("Für wen?"). */
   open: (OpenQuestion | null)[];
+  /** Mean best match score over the spoken names (0 if none) – used to compare alternatives. */
+  score: number;
 }
 
 /** Decide what a command means: who gets booked right away and what must be asked. */
@@ -91,29 +93,46 @@ export function planCommand(raw: string, players: Player[]): Plan {
   const { n, names } = parse(raw);
   const done: Player[] = [];
   const open: (OpenQuestion | null)[] = [];
+  let sum = 0;
   for (const nm of names) {
     const r = rank(nm, players);
+    sum += r[0]?.score ?? 0;
     if (isConfident(r)) done.push(r[0].p);
     else open.push({ nm, cands: r.slice(0, 4).filter((x) => x.score > 0.3) });
   }
   if (!names.length) open.push(null);
-  return { raw, n, done, open };
+  return { raw, n, done, open, score: names.length ? sum / names.length : 0 };
+}
+
+/**
+ * Several recognition alternatives for one utterance (best first, as the recogniser
+ * ranked them): plan each and take the first one where every name matched confidently;
+ * otherwise the one with the highest match score (earlier wins on a tie).
+ */
+export function planBest(alternatives: string[], players: Player[]): Plan {
+  const alts = alternatives.map((a) => (a || '').trim()).filter(Boolean);
+  if (!alts.length) return planCommand('', players);
+  const plans = alts.map((a) => planCommand(a, players));
+  const sure = plans.find((p) => p.done.length > 0 && p.open.length === 0);
+  if (sure) return sure;
+  return plans.reduce((best, p) => (p.score > best.score ? p : best));
 }
 
 const titleCase = (s: string) => s.replace(/\b\w/g, (c) => c.toUpperCase());
 
 /**
- * After the user picked `picked` for the heard word: the alias to learn, or null.
+ * After the user picked `picked` for the heard word: the spelling to remember in
+ * `picked.heardAs` (lower case, as heard), or null. The user's own aliases are never touched.
  * Not learned: jersey numbers, single letters, words that already match someone
- * exactly (score ≥ 0.95 – e.g. a shared last name), or aliases the player already has.
+ * exactly (score ≥ 0.95 – e.g. a shared last name), or words the player already has.
  */
-export function aliasToLearn(heardWord: string, picked: Player, players: Player[]): string | null {
-  const w = heardWord.trim();
+export function spellingToLearn(heardWord: string, picked: Player, players: Player[]): string | null {
+  const w = heardWord.trim().toLowerCase();
   if (!w || /^#?\d+$/.test(w) || w.length <= 1) return null;
   const top = rank(w, players)[0];
   if (top && top.score >= 0.95) return null;
-  if (picked.aliases.some((x) => norm(x) === norm(w))) return null;
-  return titleCase(w);
+  if ([...picked.aliases, ...(picked.heardAs ?? [])].some((x) => norm(x) === norm(w))) return null;
+  return w;
 }
 
 /** Name for a player created from "+ neu: …". */

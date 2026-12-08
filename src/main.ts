@@ -9,7 +9,7 @@ import '@fontsource/barlow/latin-700.css';
 import './styles.css';
 
 import { amountTxt } from './parser';
-import { activePlayers, aliasToLearn, newPlayerName, planCommand, type OpenQuestion } from './match';
+import { activePlayers, newPlayerName, planBest, spellingToLearn, type OpenQuestion } from './match';
 import { openStore, SCHEMA_VERSION, type Store } from './storage';
 import {
   backupJson, backupName, BackupError, csv, csvName, mergeBackup, mkey, mname,
@@ -18,6 +18,7 @@ import {
 import type { BackupV1, Player } from './types';
 import { esc, eur, playerRow, strokes } from './row';
 import { Listener, getRecognizerCtor, type SpeechErrorKind } from './speech';
+import { applyBias, BIAS_TEXT, detectBias, installGerman, type BiasState } from './bias';
 import {
   canShareFiles, download, ensurePersistence, isStandalone, registerSW, shareFile, takeSpeakFlag,
 } from './pwa';
@@ -77,15 +78,18 @@ function book(pid: string, n: number, raw: string) {
   return e.g;
 }
 
-/** Entry point for every command (speech, typing – later also a widget). */
-function handle(raw: string) {
+/**
+ * Entry point for every command (speech, typing – later also a widget).
+ * `alternatives`: other transcripts of the same utterance; the best-matching one is used.
+ */
+function handle(raw: string, alternatives: string[] = []) {
   if (!store) return;
   raw = (raw || '').trim();
   if (!raw) {
     card('<div class="res err"><b>Nichts verstanden</b><span>Drück nochmal und sprich etwas lauter.</span></div>');
     return;
   }
-  const plan = planCommand(raw, store.get().players);
+  const plan = planBest([raw, ...alternatives.filter((a) => a.trim() !== raw)], store.get().players);
   const gs = plan.done.map((p) => book(p.id, plan.n, plan.raw));
   let h = heard(plan.raw);
   if (plan.done.length) h += resLine(plan.n, plan.done, gs);
@@ -120,13 +124,13 @@ C.addEventListener('click', (e) => {
   const a = queue[0];
   let learned = '';
   if (a && a.nm && b.dataset.pick) {
-    const alias = aliasToLearn(a.nm, p, store.get().players);
-    if (alias) { store.updatePlayer(p.id, { aliases: [...p.aliases, alias] }); learned = a.nm; }
+    const w = spellingToLearn(a.nm, p, store.get().players);
+    if (w) { store.updatePlayer(p.id, { heardAs: [...p.heardAs, w] }); learned = w; }
   }
   const g = book(p.id, n, raw);
   queue.shift();
   let h = heard(raw) + resLine(n, [p], [g]) +
-    (learned ? `<div class="heard">„${esc(learned)}“ als Spitzname für ${esc(p.name)} gemerkt. Ändern unter „Kader“.</div>` : '');
+    (learned ? `<div class="heard">„${esc(learned)}“ wird ab jetzt als ${esc(p.name)} erkannt.</div>` : '');
   if (queue.length) h += askBlock(queue[0], n);
   else pendingCmd = null;
   card(h);
@@ -183,7 +187,7 @@ function render() {
 
   // Roster
   $('roster').innerHTML = sortedActive().map((p) =>
-    `<div class="rf"><input class="nri" data-nr="${p.id}" value="${p.nr ?? ''}" inputmode="numeric" placeholder="#" aria-label="Nummer"><input data-nm="${p.id}" value="${esc(p.name)}" aria-label="Name"><input class="ali" data-al="${p.id}" value="${esc(p.aliases.join(', '))}" placeholder="Spitznamen, mit Komma" aria-label="Spitznamen"><button data-rm="${p.id}">Entfernen</button></div>`).join('') +
+    `<div class="rf"><input class="nri" data-nr="${p.id}" value="${p.nr ?? ''}" inputmode="numeric" placeholder="#" aria-label="Nummer"><input data-nm="${p.id}" value="${esc(p.name)}" aria-label="Name"><input class="ali" data-al="${p.id}" value="${esc(p.aliases.join(', '))}" placeholder="Spitznamen, mit Komma" aria-label="Spitznamen"><button data-rm="${p.id}">Entfernen</button>${heardAsLine(p)}</div>`).join('') +
     `<div class="rf add"><input class="nri" id="nnr" inputmode="numeric" placeholder="#" aria-label="Nummer"><input id="nn" placeholder="Neuer Spieler" aria-label="Neuer Spieler"><input class="ali" id="na" placeholder="Spitznamen" aria-label="Spitznamen"><button id="addp">Hinzufügen</button></div>`;
 
   const price = $<HTMLInputElement>('price');
@@ -193,6 +197,12 @@ function render() {
   const err = store.lastError();
   $('saveErr').hidden = !err;
   if (err) $('saveErr').textContent = `Speichern fehlgeschlagen (${err.message}). Bitte sofort ein Backup machen.`;
+}
+
+function heardAsLine(p: Player) {
+  if (!p.heardAs.length) return '';
+  return `<div class="ha">erkannt als: ${p.heardAs.map((w, i) =>
+    `<span>${esc(w)}<button data-rmha="${p.id}" data-i="${i}" aria-label="„${esc(w)}“ bei ${esc(p.name)} vergessen">×</button></span>`).join(', ')}</div>`;
 }
 
 function showView(v: string) {
@@ -274,6 +284,11 @@ $('roster').addEventListener('click', (e) => {
     store.addPlayer({ nr: nr === '' || isNaN(+nr) ? null : +nr, name: n, aliases: $<HTMLInputElement>('na').value.split(',').map((x) => x.trim()).filter(Boolean) });
     render();
     $('nn').focus();
+  }
+  if (b.dataset.rmha) {
+    const p = store.get().players.find((x) => x.id === b.dataset.rmha);
+    if (p) { store.updatePlayer(p.id, { heardAs: p.heardAs.filter((_, i) => i !== Number(b.dataset.i)) }); render(); }
+    return;
   }
   if (b.dataset.rm) {
     const p = store.get().players.find((x) => x.id === b.dataset.rm);
@@ -402,6 +417,13 @@ const Ctor = getRecognizerCtor();
 let autoSession = false;
 let audioStarted = false;
 let speechError: SpeechErrorKind | null = null;
+let bias: BiasState = 'checking';
+
+function showBias(s: BiasState) {
+  bias = s;
+  $('bias').textContent = BIAS_TEXT[s];
+  $('biasInstall').hidden = s !== 'downloadable';
+}
 
 const setOn = (on: boolean) => {
   mic.classList.toggle('on', on);
@@ -415,11 +437,11 @@ const listener = Ctor && new Listener(
     onAudio() { audioStarted = true; },
     onLive(t) { liveCard(t + ' …'); },
     onError(kind) { speechError = kind; },
-    onDone(text) {
+    onDone(text, alts) {
       setOn(false);
       const wasAuto = autoSession;
       autoSession = false;
-      if (text) { handle(text); return; }
+      if (text) { handle(text, alts); return; }
       // Auto-start that the browser silently refused: just fall back to the button.
       if (wasAuto && (!audioStarted || speechError === 'not-allowed')) { idleCard(); return; }
       if (speechError === 'not-allowed') card('<div class="res err"><b>Mikrofon blockiert</b><span>In Chrome: Schloss-Symbol → Berechtigungen → Mikrofon erlauben. Tippen geht weiter.</span></div>');
@@ -427,6 +449,10 @@ const listener = Ctor && new Listener(
       else if (speechError === 'no-mic') card('<div class="res err"><b>Kein Mikrofon</b><span>Mikrofon wird gerade von einer anderen App benutzt?</span></div>');
       else handle('');
     },
+  },
+  {
+    prepare: (r) => !!store && applyBias(r, bias, store.get().players),
+    onPrepareRejected: () => showBias('rejected'),
   },
 );
 
@@ -443,6 +469,14 @@ function startListening(auto: boolean) {
     else liveCard('Mikro gerade nicht verfügbar – nochmal drücken.');
   }
 }
+
+if (listener) {
+  detectBias().then(showBias);
+  $('biasInstall').onclick = async () => {
+    showBias('downloading');
+    showBias(await installGerman());
+  };
+} else showBias('unsupported');
 
 if (listener) {
   mic.hidden = false;

@@ -2,7 +2,10 @@ export interface Player {
   id: string;
   nr: number | null;
   name: string;
+  /** Nicknames the user typed in the Kader tab – never changed automatically. */
   aliases: string[];
+  /** Spellings the app learned after a question ("erkannt als"). Matched like aliases. */
+  heardAs: string[];
   archived?: boolean;
 }
 

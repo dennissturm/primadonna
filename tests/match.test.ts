@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { aliasToLearn, planCommand, rank } from '../src/match';
+import { planBest, planCommand, rank, spellingToLearn } from '../src/match';
 import { byName, roster } from './fixtures';
 
 const names = (ps: { name: string }[]) => ps.map((p) => p.name);
@@ -92,36 +92,55 @@ describe('ties and ambiguity ask instead of guessing', () => {
   });
 });
 
-describe('alias learning after picking from a question', () => {
-  it('learns a mis-heard word, then matches it next time', () => {
+describe('learning heard spellings after picking from a question', () => {
+  it('learns a mis-heard word into heardAs (not aliases), then matches it next time', () => {
     const ps = roster();
     const plan = planCommand('Strich für Kwirin', ps);
     expect(plan.done).toEqual([]);
     expect(plan.open[0]!.cands[0].p.name).toBe('Quirin Reiter');
     const q = byName(ps, 'Quirin Reiter');
-    const alias = aliasToLearn(plan.open[0]!.nm, q, ps);
-    expect(alias).toBe('Kwirin');
-    q.aliases.push(alias!);
+    const w = spellingToLearn(plan.open[0]!.nm, q, ps);
+    expect(w).toBe('kwirin');
+    q.heardAs.push(w!);
+    expect(q.aliases).toEqual([]);
     expect(names(planCommand('Strich für Kwirin', ps).done)).toEqual(['Quirin Reiter']);
+  });
+
+  it('a nickname misheard as a real word: "andere" is learned for the player with alias "Ondä"', () => {
+    const ps = roster();
+    const c = ps.find((p) => p.name === 'Coach')!;
+    c.aliases = ['Ondä'];
+    expect(planCommand('Strich für andere', ps).done).toEqual([]);
+    const w = spellingToLearn('andere', c, ps);
+    expect(w).toBe('andere');
+    c.heardAs.push(w!);
+    expect(c.aliases).toEqual(['Ondä']);
+    expect(names(planCommand('Strich für andere', ps).done)).toEqual(['Coach']);
+    expect(spellingToLearn('andere', c, ps)).toBeNull(); // already known
   });
 
   it.each(['huber', 'brandl', 'michael', 'fischbach'])('does not learn the ambiguous word "%s"', (w) => {
     const ps = roster();
     const picked = ps.find((p) => p.name.toLowerCase().includes(w))!;
-    expect(aliasToLearn(w, picked, ps)).toBeNull();
+    expect(spellingToLearn(w, picked, ps)).toBeNull();
   });
 
   it('does not learn jersey numbers', () => {
     const ps = roster();
-    expect(aliasToLearn('#29', byName(ps, 'Lukas Hartl'), ps)).toBeNull();
-    expect(aliasToLearn('29', byName(ps, 'Lukas Hartl'), ps)).toBeNull();
+    expect(spellingToLearn('#29', byName(ps, 'Lukas Hartl'), ps)).toBeNull();
+    expect(spellingToLearn('29', byName(ps, 'Lukas Hartl'), ps)).toBeNull();
+  });
+
+  it('does not learn a word that already matches another player exactly', () => {
+    const ps = roster();
+    expect(spellingToLearn('jonas', byName(ps, 'Coach'), ps)).toBeNull();
   });
 
   it('does not learn single letters or known aliases', () => {
     const ps = roster();
     const k = byName(ps, 'Felix Huber');
-    expect(aliasToLearn('k', k, ps)).toBeNull();
-    expect(aliasToLearn('flixi', k, ps)).toBeNull();
+    expect(spellingToLearn('k', k, ps)).toBeNull();
+    expect(spellingToLearn('flixi', k, ps)).toBeNull();
   });
 });
 
@@ -131,5 +150,43 @@ describe('rank', () => {
     expect(r[0].p.name).toBe('Jonas Weber');
     expect(r[0].score).toBe(1);
     expect(r[1].score).toBe(0);
+  });
+});
+
+describe('recognition alternatives', () => {
+  const withOndae = () => {
+    const ps = roster();
+    ps.find((p) => p.name === 'Coach')!.aliases = ['Ondä'];
+    return ps;
+  };
+
+  it('picks the alternative where every name matches confidently', () => {
+    const plan = planBest(['Strich für andere', 'Strich für Ondä'], withOndae());
+    expect(plan.raw).toBe('Strich für Ondä');
+    expect(names(plan.done)).toEqual(['Coach']);
+    expect(plan.open).toEqual([]);
+  });
+
+  it('keeps the recogniser order when several alternatives are confident', () => {
+    const plan = planBest(['zwei Striche für Quirin', 'drei Striche für Quirin'], roster());
+    expect(plan.raw).toBe('zwei Striche für Quirin');
+    expect(plan.n).toBe(2);
+  });
+
+  it('without a confident one, takes the highest match score', () => {
+    const plan = planBest(['Strich für xyzzy', 'Strich für Kwirin'], roster());
+    expect(plan.raw).toBe('Strich für Kwirin');
+    expect(plan.open[0]!.cands[0].p.name).toBe('Quirin Reiter');
+  });
+
+  it('several names: needs all of them confident', () => {
+    const plan = planBest(['Strich für Quirin und andere', 'Strich für Quirin und Ondä'], withOndae());
+    expect(plan.raw).toBe('Strich für Quirin und Ondä');
+    expect(names(plan.done).sort()).toEqual(['Coach', 'Quirin Reiter']);
+  });
+
+  it('single or empty input behaves like planCommand', () => {
+    expect(planBest(['Zaun für Fabio'], roster())).toEqual(planCommand('Zaun für Fabio', roster()));
+    expect(planBest(['', '  '], roster()).open).toEqual([null]);
   });
 });

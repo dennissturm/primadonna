@@ -77,7 +77,7 @@ try {
   await say('Strich für Kwirin');
   ok((await card()).includes('Wen meinst du mit „kwirin“?'), 'unclear name asks');
   await page.click('#card button:has-text("Quirin Reiter")');
-  ok((await card()).includes('„kwirin“ als Spitzname für Quirin Reiter gemerkt'), 'alias learned after pick');
+  ok((await card()).includes('„kwirin“ wird ab jetzt als Quirin Reiter erkannt'), 'spelling learned after pick');
   await say('Strich für Kwirin');
   ok((await card()).includes('+1 Strich') && !(await card()).includes('Wen meinst'), 'learned alias matches next time');
 
@@ -179,8 +179,41 @@ try {
   ok(await zero.locator('.tl').count() === 0, 'row with 0 strokes has no tally line');
   await page.screenshot({ path: `${SHOTS}/list-360.png`, fullPage: true });
 
+  console.log('Learned spellings & name hints in Kader');
+  await page.setViewportSize({ width: 412, height: 915 });
   await page.click('[data-v=roster]');
+  const qRow = page.locator('.rf', { has: page.locator('input[value="Quirin Reiter"]') });
+  ok((await qRow.locator('[data-al]').inputValue()) === '', 'nickname field of Quirin stays empty (nothing auto-added)');
+  ok((await qRow.locator('.ha').textContent()).includes('erkannt als: kwirin'), 'learned spelling shown as "erkannt als: kwirin"');
+  ok((await page.locator('#bias').textContent()).startsWith('Namens-Hinweise: '), 'status line: ' + (await page.locator('#bias').textContent()));
   await page.screenshot({ path: `${SHOTS}/roster.png`, fullPage: true });
+  await qRow.locator('[data-rmha]').click();
+  ok(await qRow.locator('.ha').count() === 0, '× removes the learned spelling');
+
+  console.log('Recognition alternatives (fake recogniser)');
+  const jRow = page.locator('.rf', { has: page.locator('input[value="Jonas Weber"]') });
+  await jRow.locator('[data-al]').fill('Ondä');
+  await jRow.locator('[data-al]').press('Tab');
+  await ctx.addInitScript(() => {
+    class FakeSR {
+      start() {
+        setTimeout(() => {
+          const r = [{ transcript: 'Strich für andere' }, { transcript: 'Strich für Ondä' }];
+          r.isFinal = true;
+          this.onresult({ results: [r] });
+          setTimeout(() => this.onend?.(), 30);
+        }, 30);
+      }
+      stop() {} abort() {}
+    }
+    window.SpeechRecognition = FakeSR;
+  });
+  await page.reload();
+  await page.click('[data-v=list]');
+  await page.click('#mic');
+  await page.locator('#card >> text=Gehört').waitFor({ timeout: 5000 });
+  c = await card();
+  ok(c.includes('Gehört: „Strich für Ondä“') && c.includes('+1 Strich') && c.includes('Jonas Weber'), 'best alternative chosen: ' + c);
   ok(errors.length === 0, 'no JavaScript errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
 } catch (e) {
   console.error(e);

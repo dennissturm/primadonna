@@ -63,6 +63,14 @@ export const backupName = (now = new Date()) => `primadonna-backup-${ymd(now)}.j
 
 export class BackupError extends Error {}
 
+const strs = (x: unknown): string[] => (Array.isArray(x) ? x.filter((a): a is string => typeof a === 'string') : []);
+/** a ∪ b, case-insensitive, order kept. */
+const union = (a: string[], b: string[]) => {
+  const out = [...a];
+  for (const x of b) if (!out.some((y) => y.toLowerCase() === x.toLowerCase())) out.push(x);
+  return out;
+};
+
 /** Parse and validate a backup file (prototype format 1). Throws BackupError with a German message. */
 export function parseBackup(text: string): BackupV1 {
   let x: unknown;
@@ -84,7 +92,8 @@ export function parseBackup(text: string): BackupV1 {
       id: p.id,
       nr: nr === null || Number.isNaN(nr) ? null : nr,
       name: p.name,
-      aliases: Array.isArray(p.aliases) ? p.aliases.filter((a): a is string => typeof a === 'string') : [],
+      aliases: strs(p.aliases),
+      heardAs: strs(p.heardAs), // missing in older backups → []
     };
     if (p.archived) pl.archived = true;
     return pl;
@@ -135,18 +144,16 @@ export function previewImport(cur: Pick<State, 'players' | 'entries'>, b: Backup
 
 /**
  * Merge by id. Entries: union, local wins on equal id. Players: unknown ones are added;
- * known ones keep local edits but gain aliases from the backup. Local price is kept.
+ * known ones keep local edits but gain aliases and learned spellings from the backup. Local price is kept.
  */
 export function mergeBackup(cur: Pick<State, 'players' | 'entries' | 'price'>, b: BackupV1): Pick<State, 'players' | 'entries' | 'price'> {
   const players = cur.players.map((p) => {
     const o = b.players.find((x) => x.id === p.id);
-    if (!o) return { ...p, aliases: [...p.aliases] };
-    const al = [...p.aliases];
-    for (const a of o.aliases) if (!al.some((x) => x.toLowerCase() === a.toLowerCase())) al.push(a);
-    return { ...p, aliases: al };
+    if (!o) return { ...p, aliases: [...p.aliases], heardAs: [...p.heardAs] };
+    return { ...p, aliases: union(p.aliases, o.aliases), heardAs: union(p.heardAs, o.heardAs) };
   });
   const have = new Set(players.map((p) => p.id));
-  for (const p of b.players) if (!have.has(p.id)) players.push({ ...p, aliases: [...p.aliases] });
+  for (const p of b.players) if (!have.has(p.id)) players.push({ ...p, aliases: [...p.aliases], heardAs: [...p.heardAs] });
   const eIds = new Set(cur.entries.map((e) => e.id));
   const entries = [...cur.entries.map((e) => ({ ...e })), ...b.entries.filter((e) => !eIds.has(e.id)).map((e) => ({ ...e }))];
   entries.sort((a, z) => a.ts - z.ts);

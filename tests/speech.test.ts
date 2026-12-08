@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Listener, MAX_WAIT_MS, SILENCE_MS, type Recognizer, type SpeechEvents } from '../src/speech';
+import { alternatives, Listener, MAX_WAIT_MS, SILENCE_MS, type ListenerOptions, type Recognizer, type SpeechEvents } from '../src/speech';
 
 class FakeRec implements Recognizer {
   static last: FakeRec;
@@ -15,15 +15,20 @@ class FakeRec implements Recognizer {
   stop() { this.stopped = true; }
   abort() { this.aborted = true; }
   static failNext = false;
-  /** Simulate results: [text, isFinal][] */
-  emit(rs: [string, boolean][]) {
-    this.onresult!({ results: rs.map(([t, f]) => ({ isFinal: f, 0: { transcript: t } })) });
+  /** Simulate results: [text | alternatives, isFinal][] */
+  emit(rs: [string | string[], boolean][]) {
+    this.onresult!({
+      results: rs.map(([t, f]) => {
+        const alts = typeof t === 'string' ? [t] : t;
+        return Object.assign(alts.map((transcript) => ({ transcript })), { isFinal: f });
+      }),
+    });
   }
 }
 
-function setup() {
+function setup(opts?: ListenerOptions) {
   const ev = { onStart: vi.fn(), onAudio: vi.fn(), onLive: vi.fn(), onDone: vi.fn(), onError: vi.fn() } satisfies SpeechEvents;
-  const l = new Listener(FakeRec, ev);
+  const l = new Listener(FakeRec, ev, opts);
   return { l, ev };
 }
 
@@ -47,7 +52,7 @@ describe('speech flow', () => {
     vi.advanceTimersByTime(SILENCE_MS - 100);
     expect(ev.onDone).not.toHaveBeenCalled(); // timer was reset by the new result
     vi.advanceTimersByTime(200);
-    expect(ev.onDone).toHaveBeenCalledExactlyOnceWith('drei Striche für Quirin');
+    expect(ev.onDone).toHaveBeenCalledExactlyOnceWith('drei Striche für Quirin', ['drei Striche für Quirin']);
     expect(FakeRec.last.stopped).toBe(true);
     expect(l.listening).toBe(false);
   });
@@ -57,7 +62,7 @@ describe('speech flow', () => {
     l.start();
     FakeRec.last.emit([['Strich für Nico', false]]);
     FakeRec.last.onend!();
-    expect(ev.onDone).toHaveBeenCalledExactlyOnceWith('Strich für Nico');
+    expect(ev.onDone).toHaveBeenCalledExactlyOnceWith('Strich für Nico', ['Strich für Nico']);
   });
 
   it('reports empty text when nothing was heard (UI shows "Nichts verstanden")', () => {
@@ -66,14 +71,14 @@ describe('speech flow', () => {
     FakeRec.last.onerror!({ error: 'no-speech' });
     FakeRec.last.onend!();
     expect(ev.onError).not.toHaveBeenCalled();
-    expect(ev.onDone).toHaveBeenCalledExactlyOnceWith('');
+    expect(ev.onDone).toHaveBeenCalledExactlyOnceWith('', []);
   });
 
   it('gives up after the safety timeout if the recogniser never answers', () => {
     const { l, ev } = setup();
     l.start();
     vi.advanceTimersByTime(MAX_WAIT_MS);
-    expect(ev.onDone).toHaveBeenCalledExactlyOnceWith('');
+    expect(ev.onDone).toHaveBeenCalledExactlyOnceWith('', []);
   });
 
   it('second press stops and uses what was heard', () => {
@@ -81,7 +86,7 @@ describe('speech flow', () => {
     l.start();
     FakeRec.last.emit([['Zaun für Fabio', false]]);
     l.stop();
-    expect(ev.onDone).toHaveBeenCalledExactlyOnceWith('Zaun für Fabio');
+    expect(ev.onDone).toHaveBeenCalledExactlyOnceWith('Zaun für Fabio', ['Zaun für Fabio']);
     FakeRec.last.onend!(); // late end event must not report twice
     vi.advanceTimersByTime(MAX_WAIT_MS);
     expect(ev.onDone).toHaveBeenCalledTimes(1);
@@ -94,7 +99,7 @@ describe('speech flow', () => {
       FakeRec.last.onerror!({ error });
       FakeRec.last.onend!();
       expect(ev.onError).toHaveBeenCalledWith(kind);
-      expect(ev.onDone).toHaveBeenCalledWith('');
+      expect(ev.onDone).toHaveBeenCalledWith('', []);
     }
   });
 
@@ -122,5 +127,57 @@ describe('speech flow', () => {
     vi.advanceTimersByTime(MAX_WAIT_MS);
     expect(ev.onDone).not.toHaveBeenCalled();
     expect(FakeRec.last.aborted).toBe(true);
+  });
+
+  it('asks for 5 alternatives and passes them on, best first', () => {
+    const { l, ev } = setup();
+    l.start();
+    expect(FakeRec.last.maxAlternatives).toBe(5);
+    FakeRec.last.emit([[['Strich für andere', 'Strich für Ondä', 'Strich für andere'], true]]);
+    vi.advanceTimersByTime(SILENCE_MS);
+    expect(ev.onDone).toHaveBeenCalledExactlyOnceWith('Strich für andere', ['Strich für andere', 'Strich für Ondä']);
+  });
+
+  it('applies the prepare hook and silently restarts without it when the recogniser rejects it', () => {
+    const prepare = vi.fn(() => true);
+    const onPrepareRejected = vi.fn();
+    const { l, ev } = setup({ prepare, onPrepareRejected });
+    l.start();
+    const first = FakeRec.last;
+    expect(prepare).toHaveBeenCalledTimes(1);
+    first.onerror!({ error: 'phrases-not-supported' });
+    first.onend!();
+    expect(onPrepareRejected).toHaveBeenCalledWith('phrases-not-supported');
+    expect(ev.onError).not.toHaveBeenCalled();
+    expect(ev.onDone).not.toHaveBeenCalled();
+    const second = FakeRec.last;
+    expect(second).not.toBe(first);
+    expect(second.started).toBe(true);
+    expect(prepare).toHaveBeenCalledTimes(1); // not applied again
+    second.emit([['Zaun für Fabio', true]]);
+    second.onend!();
+    expect(ev.onDone).toHaveBeenCalledExactlyOnceWith('Zaun für Fabio', ['Zaun für Fabio']);
+    l.start(); // later sessions skip the hook too
+    expect(prepare).toHaveBeenCalledTimes(1);
+  });
+
+  it('a failing prepare hook never breaks listening', () => {
+    const { l, ev } = setup({ prepare: () => { throw new Error('boom'); } });
+    l.start();
+    FakeRec.last.emit([['Strich für Nico', true]]);
+    FakeRec.last.onend!();
+    expect(ev.onDone).toHaveBeenCalledExactlyOnceWith('Strich für Nico', ['Strich für Nico']);
+  });
+});
+
+describe('alternatives()', () => {
+  const res = (alts: string[], isFinal = true) => Object.assign(alts.map((transcript) => ({ transcript })), { isFinal });
+  it('combines the k-th alternative of every result, falling back to the best', () => {
+    expect(alternatives([res(['drei Striche']), res([' für andere', ' für Ondä'])]))
+      .toEqual(['drei Striche für andere', 'drei Striche für Ondä']);
+  });
+  it('dedupes and caps at 5', () => {
+    expect(alternatives([res(['a', 'a', 'b', 'c', 'd', 'e', 'f'])])).toEqual(['a', 'b', 'c', 'd']);
+    expect(alternatives([])).toEqual([]);
   });
 });

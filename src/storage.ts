@@ -17,7 +17,7 @@
 import type { Entry, Player, State } from './types';
 import { uid } from './types';
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 export const DB_NAME = 'primadonna';
 export const DEFAULT_PRICE = 0.5;
 
@@ -35,6 +35,17 @@ const UPGRADES: Record<number, Upgrade> = {
     meta.put(DEFAULT_PRICE, 'price');
     meta.put(null, 'lastBackupAt');
   },
+  // v2: learned spellings ("heardAs") separate from the user's nicknames. Existing aliases stay as they are.
+  2: (_db, tx) => {
+    const c = tx.objectStore('players').openCursor();
+    c.onsuccess = () => {
+      const cur = c.result;
+      if (!cur) return;
+      const p = cur.value as Player;
+      if (!Array.isArray(p.heardAs)) cur.update({ ...p, heardAs: [] });
+      cur.continue();
+    };
+  },
 };
 
 export interface Store {
@@ -48,7 +59,7 @@ export interface Store {
   undoGroups(groups: string[]): void;
   updateEntry(id: string, patch: Partial<Pick<Entry, 'n' | 'pid'>>): void;
   deleteEntry(id: string): void;
-  addPlayer(p: Omit<Player, 'id'> & { id?: string }): Player;
+  addPlayer(p: Omit<Player, 'id' | 'heardAs'> & { id?: string; heardAs?: string[] }): Player;
   updatePlayer(id: string, patch: Partial<Omit<Player, 'id'>>): void;
   /** Hide from roster and voice matching; history stays. */
   archivePlayer(id: string): void;
@@ -108,7 +119,7 @@ export async function openStore(opts: { idb?: IDBFactory; name?: string } = {}):
   const state: State = {
     price: typeof price === 'number' ? price : DEFAULT_PRICE,
     lastBackupAt: typeof lastBackupAt === 'number' ? lastBackupAt : null,
-    players: players as Player[],
+    players: (players as Player[]).map((p) => (Array.isArray(p.heardAs) ? p : { ...p, heardAs: [] })),
     entries: (entries as Entry[]).sort((a, b) => a.ts - b.ts),
   };
 
@@ -171,7 +182,7 @@ export async function openStore(opts: { idb?: IDBFactory; name?: string } = {}):
       emit();
     },
     addPlayer(p) {
-      const np: Player = { id: p.id ?? uid(), nr: p.nr ?? null, name: p.name, aliases: [...(p.aliases ?? [])] };
+      const np: Player = { id: p.id ?? uid(), nr: p.nr ?? null, name: p.name, aliases: [...(p.aliases ?? [])], heardAs: [...(p.heardAs ?? [])] };
       state.players.push(np);
       putPlayer(np);
       emit();

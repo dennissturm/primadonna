@@ -3,7 +3,7 @@ import { playerRow } from '../src/row';
 import { tallySvg } from '../src/tally';
 import type { Player } from '../src/types';
 
-const P: Player = { id: 'p1', nr: 17, name: 'Quirin Reiter', aliases: ['Kwirin'] };
+const P: Player = { id: 'p1', nr: 17, name: 'Quirin Reiter', aliases: ['Kwirin'], heardAs: [] };
 
 const count = (s: string, re: RegExp) => (s.match(re) || []).length;
 const groups = (h: string) => count(h, /<svg/g);
@@ -70,7 +70,7 @@ describe('playerRow', () => {
   });
 
   it('player without number, names are escaped', () => {
-    const h = playerRow({ id: 'x', nr: null, name: '<Coach & Co>', aliases: [] }, 2, 0.5);
+    const h = playerRow({ id: 'x', nr: null, name: '<Coach & Co>', aliases: [], heardAs: [] }, 2, 0.5);
     expect(h).not.toContain('class="nr"');
     expect(h).toContain('&lt;Coach &amp; Co&gt;');
   });

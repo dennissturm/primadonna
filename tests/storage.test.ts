@@ -80,7 +80,7 @@ describe('storage', () => {
     s.updatePlayer(p.id, { name: 'B', nr: null, aliases: ['Bee'] });
     s.archivePlayer(p.id);
     s = await reopen(o, s);
-    expect(s.get().players).toEqual([{ id: p.id, nr: null, name: 'B', aliases: ['Bee'], archived: true }]);
+    expect(s.get().players).toEqual([{ id: p.id, nr: null, name: 'B', aliases: ['Bee'], heardAs: [], archived: true }]);
   });
 
   it('replaceData swaps everything atomically and keeps lastBackupAt', async () => {
@@ -114,5 +114,45 @@ describe('storage', () => {
     p.name = 'changed without updatePlayer';
     s = await reopen(o, s);
     expect(s.get().players[0].name).toBe('A');
+  });
+
+  it('migrates a version-1 database: players get an empty heardAs, aliases stay untouched', async () => {
+    const o = fresh();
+    await new Promise<void>((res, rej) => {
+      const r = o.idb.open(o.name, 1);
+      r.onupgradeneeded = () => {
+        const db = r.result;
+        db.createObjectStore('meta').put(1, 'schemaVersion');
+        db.createObjectStore('players', { keyPath: 'id' }).put({ id: 'a', nr: 7, name: 'Coach', aliases: ['Ondä', 'Andere'] });
+        const e = db.createObjectStore('entries', { keyPath: 'id' });
+        e.createIndex('g', 'g');
+        e.createIndex('ts', 'ts');
+        e.put({ id: 'e', g: 'g', pid: 'a', n: 2, ts: 1, raw: '' });
+      };
+      r.onsuccess = () => { r.result.close(); res(); };
+      r.onerror = () => rej(r.error);
+    });
+    const s = await openStore(o);
+    expect(s.get().players).toEqual([{ id: 'a', nr: 7, name: 'Coach', aliases: ['Ondä', 'Andere'], heardAs: [] }]);
+    expect(s.get().entries).toHaveLength(1);
+    s.close();
+    const db = await openDb(o.idb, o.name);
+    expect(db.version).toBe(2);
+    const stored = await new Promise((res) => {
+      const r = db.transaction('players').objectStore('players').get('a');
+      r.onsuccess = () => res(r.result);
+    });
+    expect(stored).toMatchObject({ aliases: ['Ondä', 'Andere'], heardAs: [] });
+    db.close();
+  });
+
+  it('heardAs is stored separately from aliases', async () => {
+    const o = fresh();
+    let s = await openStore(o);
+    const p = s.addPlayer({ nr: 1, name: 'A', aliases: ['Ay'] });
+    expect(p.heardAs).toEqual([]);
+    s.updatePlayer(p.id, { heardAs: ['eh'] });
+    s = await reopen(o, s);
+    expect(s.get().players[0]).toMatchObject({ aliases: ['Ay'], heardAs: ['eh'] });
   });
 });

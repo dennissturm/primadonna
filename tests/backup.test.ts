@@ -30,7 +30,7 @@ describe('parseBackup', () => {
   it('accepts the prototype format', () => {
     const b = parseBackup(prototypeBackup);
     expect(b.players).toHaveLength(3);
-    expect(b.players[2]).toEqual({ id: 'abc1234', nr: 17, name: 'Quirin Reiter', aliases: ['Kwirin'], archived: true });
+    expect(b.players[2]).toEqual({ id: 'abc1234', nr: 17, name: 'Quirin Reiter', aliases: ['Kwirin'], heardAs: [], archived: true });
     expect(b.players[1].nr).toBeNull();
     expect(b.entries).toHaveLength(3);
     expect(b.price).toBe(0.5);
@@ -40,7 +40,7 @@ describe('parseBackup', () => {
     const b = parseBackup('﻿' + JSON.stringify({
       app: 'primadonna', format: 1, players: [{ id: 'a', name: 'A' }], entries: [{ id: 'e', pid: 'a', n: 1, ts: 1 }],
     }));
-    expect(b.players[0]).toEqual({ id: 'a', nr: null, name: 'A', aliases: [] });
+    expect(b.players[0]).toEqual({ id: 'a', nr: null, name: 'A', aliases: [], heardAs: [] });
     expect(b.entries[0]).toEqual({ id: 'e', g: 'e', pid: 'a', n: 1, ts: 1, raw: '' });
     expect(b.price).toBe(0.5);
   });
@@ -57,10 +57,18 @@ describe('parseBackup', () => {
     expect(() => parseBackup(text)).toThrow(msg);
   });
 
-  it('round-trips our own export', () => {
-    const s = { price: 0.6, players: roster(), entries: [{ id: 'e', g: 'g', pid: 'p0', n: 2, ts: 5, raw: 'x' }] };
+  it('old backups without heardAs import with an empty list', () => {
+    const b = parseBackup(prototypeBackup);
+    expect(b.players.every((p) => Array.isArray(p.heardAs) && p.heardAs.length === 0)).toBe(true);
+  });
+
+  it('round-trips our own export including learned spellings', () => {
+    const ps = roster();
+    ps[0].heardAs = ['andere', 'brandel'];
+    const s = { price: 0.6, players: ps, entries: [{ id: 'e', g: 'g', pid: 'p0', n: 2, ts: 5, raw: 'x' }] };
     const b = parseBackup(backupJson(s));
     expect(b.players).toEqual(s.players);
+    expect(b.players[0].heardAs).toEqual(['andere', 'brandel']);
     expect(b.entries).toEqual(s.entries);
     expect(b.price).toBe(0.6);
   });
@@ -76,7 +84,7 @@ describe('parseBackup', () => {
 describe('import preview and merge', () => {
   const local = (): Pick<State, 'players' | 'entries' | 'price'> => ({
     price: 1,
-    players: [{ id: 'w0', nr: 3, name: 'Ben B.', aliases: ['Ben'] }],
+    players: [{ id: 'w0', nr: 3, name: 'Ben B.', aliases: ['Ben'], heardAs: ['bän'] }],
     entries: [
       { id: 'e1', g: 'g1', pid: 'w0', n: 3, ts: ts(2026, 11, 3), raw: 'drei Striche für Ben' },
       { id: 'local', g: 'gl', pid: 'w0', n: 1, ts: ts(2026, 12, 1), raw: '' },
@@ -107,6 +115,14 @@ describe('import preview and merge', () => {
     b.players[0].aliases = ['ben', 'Benjamin'];
     const ben = mergeBackup(cur, b).players.find((p) => p.id === 'w0')!;
     expect(ben.aliases).toEqual(['Ben', 'Benjamin']);
+  });
+
+  it('merge unions learned spellings separately from aliases', () => {
+    const b = parseBackup(prototypeBackup);
+    b.players[0].heardAs = ['BÄN', 'penn'];
+    const ben = mergeBackup(local(), b).players.find((p) => p.id === 'w0')!;
+    expect(ben.heardAs).toEqual(['bän', 'penn']);
+    expect(ben.aliases).toEqual(['Ben']);
   });
 
   it('merging the same backup twice changes nothing', () => {
