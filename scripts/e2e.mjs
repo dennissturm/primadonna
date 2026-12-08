@@ -89,8 +89,19 @@ try {
   await page.evaluate(() => document.getElementById('form').requestSubmit());
   ok((await card()).includes('Nichts verstanden'), 'empty input → "Nichts verstanden"');
 
-  await page.click('.pm button[data-p]');
+  ok(await page.locator('.pm button[data-p] >> nth=0').isHidden(), '− / + hidden until a row is tapped');
+  await page.click('#list .p >> nth=0');
+  ok(await page.locator('#list .p.open .pm button[data-p]').isVisible(), 'tap on row shows − / +');
+  const pmBox = await page.locator('#list .p.open .pm button[data-p]').boundingBox();
+  ok(pmBox.width >= 44 && pmBox.height >= 44, '+ button is a 44px touch target');
+  await page.click('#list .p >> nth=1');
+  ok(await page.locator('#list .p.open').count() === 1 && await page.locator('#list .p >> nth=1').evaluate((r) => r.classList.contains('open')), 'only one row open at a time');
+  await page.click('#list .p >> nth=1');
+  ok(await page.locator('#list .p.open').count() === 0, 'second tap closes the row');
+  await page.click('#list .p >> nth=0');
+  await page.click('#list .p.open .pm button[data-p]');
   ok((await card()).includes('+1 Strich'), '+ button books');
+  ok(await page.locator('#list .p.open').count() === 1, 'row stays open after booking');
   await page.screenshot({ path: `${SHOTS}/list.png`, fullPage: true });
 
   console.log('History edit');
@@ -143,6 +154,30 @@ try {
   const bk = JSON.parse(await (await dl2.createReadStream()).toArray().then((b) => Buffer.concat(b).toString('utf8')));
   ok(bk.app === 'primadonna' && bk.format === 1 && bk.players.length === 8, 'backup download in prototype format');
   ok((await page.locator('#lastBk').textContent()).startsWith('Letztes Backup'), 'last backup time recorded');
+
+  console.log('Tally layout at 360px');
+  await page.setViewportSize({ width: 360, height: 800 });
+  await say('95 Striche für Jonas');
+  await say('47 Striche für Simon');
+  ok(!(await page.locator('header').textContent()).includes('Strichliste'), 'header sub-headline removed');
+  for (const [n, g] of [[95, 19], [47, 10]]) {
+    const row = page.locator('#list .p', { hasText: `${n} Striche` }).first();
+    const m = await row.evaluate((r) => {
+      const tl = r.querySelector('.tl'), box = tl.getBoundingClientRect();
+      const svgs = [...tl.querySelectorAll('svg')].map((s) => s.getBoundingClientRect());
+      return {
+        count: svgs.length, oneLine: new Set(svgs.map((b) => Math.round(b.top))).size === 1,
+        minW: Math.min(...svgs.map((b) => b.width)), maxW: Math.max(...svgs.map((b) => b.width)),
+        inside: svgs.every((b) => b.left >= box.left - 0.5 && b.right <= box.right + 0.5),
+        rowFits: r.scrollWidth <= r.clientWidth, pageFits: document.documentElement.scrollWidth <= innerWidth,
+      };
+    });
+    ok(m.count === g && m.oneLine && m.inside && m.rowFits && m.pageFits, `${n} strokes: ${m.count} groups on one line, none cut off`);
+    ok(m.minW >= 8 && m.maxW - m.minW < 0.5 && m.maxW <= 22, `${n} strokes: groups shrink evenly (${m.minW.toFixed(1)}–${m.maxW.toFixed(1)}px, max 22)`);
+  }
+  const zero = page.locator('#list .p', { hasText: /(^|[^0-9])0 Striche/ }).first();
+  ok(await zero.locator('.tl').count() === 0, 'row with 0 strokes has no tally line');
+  await page.screenshot({ path: `${SHOTS}/list-360.png`, fullPage: true });
 
   await page.click('[data-v=roster]');
   await page.screenshot({ path: `${SHOTS}/roster.png`, fullPage: true });

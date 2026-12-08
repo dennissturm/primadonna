@@ -16,7 +16,7 @@ import {
   needsBackupReminder, parseBackup, previewImport, totals, type ImportPreview,
 } from './backup';
 import type { BackupV1, Player } from './types';
-import { tallySvg } from './tally';
+import { esc, eur, playerRow, strokes } from './row';
 import { Listener, getRecognizerCtor, type SpeechErrorKind } from './speech';
 import {
   canShareFiles, download, ensurePersistence, isStandalone, registerSW, shareFile, takeSpeakFlag,
@@ -26,10 +26,6 @@ declare const __BUILD_TIME__: string;
 declare const __BUILD_ID__: string;
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
-const esc = (s: unknown) =>
-  String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
-const eur = (n: number) => n.toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
-const strokes = (n: number) => n + (n === 1 ? ' Strich' : ' Striche');
 const fmtDateTime = (ts: number) => {
   const d = new Date(ts);
   return d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' }) + ', ' +
@@ -43,6 +39,7 @@ let month = mkey(new Date());
 let view = 'list';
 let flashId: string | null = null;
 let editingId: string | null = null;
+let openId: string | null = null; // row in the list whose − / + buttons are shown
 
 // ---------- Card (result / questions) ----------
 
@@ -162,14 +159,7 @@ function render() {
   const ps = s.players.filter((p) => !p.archived || t[p.id])
     .sort((a, b) => (t[b.id] || 0) - (t[a.id] || 0) || a.name.localeCompare(b.name));
   $('list').innerHTML = ps.length
-    ? ps.map((p) => {
-      const n = Math.max(0, t[p.id] || 0);
-      return `<div class="p${flashId === p.id ? ' flash' : ''}">
-      <div class="nm">${p.nr != null ? `<span class="nr">#${esc(p.nr)}</span>` : ''}${esc(p.name)}${p.aliases.length ? `<span class="al">${esc(p.aliases.join(', '))}</span>` : ''}</div>
-      <div class="amt">${eur(n * s.price)}<small>${strokes(n)}</small></div>
-      <div class="tally">${tallySvg(n)}</div>
-      <div class="pm"><button data-m="${p.id}" aria-label="Strich weg für ${esc(p.name)}">−</button><button data-p="${p.id}" aria-label="Strich für ${esc(p.name)}">+</button></div></div>`;
-    }).join('')
+    ? ps.map((p) => playerRow(p, t[p.id] || 0, s.price, { open: openId === p.id, flash: flashId === p.id })).join('')
     : `<div class="empty">Noch kein Kader auf diesem Handy.<br>Importiere dein Backup oder leg Spieler an.<br><button class="btn pri" data-goto="roster">Zum Kader</button></div>`;
   flashId = null;
 
@@ -211,15 +201,35 @@ function showView(v: string) {
   ['list', 'log', 'roster'].forEach((k) => ($('v-' + k).hidden = k !== view));
 }
 
+function toggleRow(id: string) {
+  openId = openId === id ? null : id;
+  document.querySelectorAll<HTMLElement>('#list .p').forEach((r) => {
+    const on = r.dataset.row === openId;
+    r.classList.toggle('open', on);
+    r.querySelector('.in')!.setAttribute('aria-expanded', String(on));
+  });
+}
+
 $('list').addEventListener('click', (e) => {
   const b = (e.target as HTMLElement).closest('button');
-  if (!b) return;
+  if (!b) {
+    const row = (e.target as HTMLElement).closest<HTMLElement>('.p');
+    if (row?.dataset.row) toggleRow(row.dataset.row);
+    return;
+  }
   if (b.dataset.goto) { showView(b.dataset.goto); return; }
   const id = b.dataset.p || b.dataset.m;
   if (!id) return;
   const n = b.dataset.p ? 1 : -1;
   const g = book(id, n, '');
   card(`<div class="res"><b>${esc(amountTxt(n))}</b><span>für ${esc(pname(id))}</span><button class="chip u" data-undo="${g}">Rückgängig</button></div>`);
+});
+$('list').addEventListener('keydown', (e) => {
+  const el = e.target as HTMLElement;
+  if (!el.classList.contains('in') || (e.key !== 'Enter' && e.key !== ' ')) return;
+  e.preventDefault();
+  const id = el.closest<HTMLElement>('.p')?.dataset.row;
+  if (id) toggleRow(id);
 });
 
 $('log').addEventListener('click', (e) => {
